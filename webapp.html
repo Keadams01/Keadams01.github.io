@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hippo Hop</title>
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            margin: 0;
+            min-height: 100vh;
+            display: grid;
+            place-items: center;
+            padding: 1rem;
+            background: repeating-linear-gradient(#211936 0 3px, #251d3c 3px 6px);
+            color: #fff4d5;
+            font-family: ui-monospace, "Courier New", monospace;
+        }
+        main {
+            width: min(100%, 36rem);
+            padding: clamp(.75rem, 4vw, 1.5rem);
+            border: 4px solid #db94a3;
+            background: #38274e;
+            box-shadow: 6px 6px #120d20;
+        }
+        h1 {
+            margin: 0;
+            color: #ffd075;
+            font-size: clamp(2rem, 8vw, 3.5rem);
+            text-transform: uppercase;
+            text-shadow: 3px 3px #923e65;
+            letter-spacing: .04em;
+        }
+        .scores {
+            display: flex;
+            justify-content: space-between;
+            gap: .5rem;
+            color: #ffdc98;
+            font-weight: bold;
+        }
+        canvas {
+            display: block;
+            width: 100%;
+            height: auto;
+            border: 4px solid #160f26;
+            image-rendering: pixelated;
+            touch-action: manipulation;
+            cursor: pointer;
+        }
+        #message { min-height: 2.5em; margin-bottom: .75rem; }
+        button {
+            width: 100%;
+            padding: .65rem;
+            border: 2px solid #160f26;
+            box-shadow: 3px 3px #160f26;
+            background: #ffd075;
+            color: #281830;
+            cursor: pointer;
+            font-size: 1rem;
+            font-family: inherit;
+            font-weight: bold;
+        }
+        button:hover { background: #ffe8b4; }
+        button:focus-visible { outline: 3px solid #fff4d5; outline-offset: 4px; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>Hippo Hop</h1>
+        <div class="scores">
+            <p>Score <span id="score">0</span></p>
+            <p>Best <span id="best">0</span></p>
+        </div>
+        <canvas id="river" width="384" height="256" aria-label="Pixel art river game with a hippo and rocky obstacles"></canvas>
+        <p id="message" role="status">Press Space, ↑, or tap the river to hop between the rocks.</p>
+        <button id="hop" type="button">Start game</button>
+    </main>
+
+    <script>
+        const canvas = document.getElementById("river");
+        const ctx = canvas.getContext("2d");
+        const scoreDisplay = document.getElementById("score");
+        const bestDisplay = document.getElementById("best");
+        const message = document.getElementById("message");
+        const hopButton = document.getElementById("hop");
+        const width = canvas.width;
+        const height = canvas.height;
+        const hippo = { x: 74, y: 122, width: 30, height: 22, velocity: 0 };
+        const rockWidth = 34;
+        const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+        let rocks = [];
+        let state = "ready";
+        let score = 0;
+        let best = 0;
+        let bestAtStart = 0;
+        let celebrationEnds = 0;
+        let previousTime;
+
+        try {
+            best = Number(localStorage.getItem("hippo-hop-best")) || 0;
+        } catch {
+            // The game still runs when browser storage is unavailable.
+        }
+        bestDisplay.textContent = best;
+
+        function hop() {
+            if (state !== "playing") {
+                hippo.y = 122;
+                rocks = [{ x: width - 30, center: 128, gap: 106, passed: false }];
+                score = 0;
+                bestAtStart = best;
+                celebrationEnds = 0;
+                scoreDisplay.textContent = score;
+                state = "playing";
+                message.textContent = "Hop through the gaps between the rocks.";
+                hopButton.textContent = "Hop";
+            }
+            hippo.velocity = -165;
+        }
+
+        function endGame() {
+            state = "over";
+            const summary = score > bestAtStart ? "New high score!" : "Run over!";
+            message.textContent = `${summary} Score ${score}. Press Space, ↑, or tap to try again.`;
+            hopButton.textContent = "Try again";
+        }
+
+        function scorePoint() {
+            score++;
+            scoreDisplay.textContent = score;
+            if (score <= best) return;
+
+            best = score;
+            bestDisplay.textContent = best;
+            try {
+                localStorage.setItem("hippo-hop-best", best);
+            } catch {
+                // Keep the best score visible for this session.
+            }
+            if (score === bestAtStart + 1) {
+                celebrationEnds = previousTime + 1800;
+                message.textContent = "New high score! Keep hopping!";
+            }
+        }
+
+        function update(seconds) {
+            hippo.velocity += 540 * seconds;
+            hippo.y += hippo.velocity * seconds;
+            const speed = 105 + Math.min(score * 4, 75);
+
+            if (hippo.y <= 0 || hippo.y + hippo.height >= height) {
+                endGame();
+                return;
+            }
+
+            for (const rock of rocks) {
+                rock.x -= speed * seconds;
+                const overlaps = hippo.x < rock.x + rockWidth && hippo.x + hippo.width > rock.x;
+                const top = rock.center - rock.gap / 2;
+                const bottom = rock.center + rock.gap / 2;
+                if (overlaps && (hippo.y < top || hippo.y + hippo.height > bottom)) {
+                    endGame();
+                    return;
+                }
+                if (!rock.passed && rock.x + rockWidth <= hippo.x) {
+                    rock.passed = true;
+                    scorePoint();
+                }
+            }
+
+            const lastRock = rocks[rocks.length - 1];
+            if (lastRock.x <= width - 148) {
+                const distance = score + rocks.filter(rock => !rock.passed).length;
+                const gap = Math.max(66, 106 - distance * 2);
+                const maxShift = Math.min(52, 22 + distance * 2);
+                const center = Math.max(82, Math.min(174, lastRock.center + (Math.random() * 2 - 1) * maxShift));
+                rocks.push({ x: lastRock.x + 148, center, gap, passed: false });
+            }
+            rocks = rocks.filter(rock => rock.x + rockWidth > 0);
+        }
+
+        function block(color, x, y, w, h) {
+            ctx.fillStyle = color;
+            ctx.fillRect(Math.round(x), Math.round(y), w, h);
+        }
+
+        function drawRock(x, y, length, edge) {
+            block("#44394f", x, y, rockWidth, length);
+            block("#77647b", x + 4, y, 25, length);
+            block("#9f8392", x + 4, edge, 25, 5);
+            for (let row = y + 12; row < y + length - 8; row += 19) {
+                block("#59475f", x + 10, row, 13, 4);
+                block("#ab929b", x + 21, row + 5, 6, 3);
+            }
+        }
+
+        function draw() {
+            block("#23465b", 0, 0, width, height);
+            for (let y = 0; y < height; y += 16) {
+                block("#2a5265", 0, y, width, 8);
+            }
+            for (let i = 0; i < 20; i++) {
+                const x = (i * 67 + 12) % width;
+                const y = (i * 29 + 10) % height;
+                block("#3f7180", x, y, 14, 2);
+                block("#5b8e94", x + 7, y + 3, 9, 2);
+            }
+
+            for (const rock of rocks) {
+                const top = rock.center - rock.gap / 2;
+                drawRock(rock.x, 0, top, top - 5);
+                const bottom = rock.center + rock.gap / 2;
+                drawRock(rock.x, bottom, height - bottom, bottom);
+            }
+
+            const { x, y } = hippo;
+            block("#32213f", x + 2, y + 5, 23, 17);
+            block("#32213f", x + 18, y + 9, 12, 12);
+            block("#a487bb", x + 4, y + 7, 19, 12);
+            block("#a487bb", x + 12, y + 2, 7, 8);
+            block("#cba4cd", x + 14, y + 3, 3, 3);
+            block("#cba4cd", x + 18, y + 11, 10, 8);
+            block("#32213f", x + 20, y + 7, 3, 3);
+            block("#684e77", x + 25, y + 13, 2, 2);
+
+            if (state !== "playing") {
+                block("#251a38", 123, 97, 230, 53);
+                block("#db94a3", 123, 97, 230, 3);
+                ctx.fillStyle = "#ffd075";
+                ctx.textAlign = "center";
+                ctx.font = "bold 20px monospace";
+                ctx.fillText(state === "ready" ? "HIPPO HOP" : "RUN OVER", 238, 131);
+            }
+
+            if (previousTime < celebrationEnds) {
+                const elapsed = (1800 - celebrationEnds + previousTime) / 1000;
+                const colors = ["#ffd075", "#db94a3", "#a5e0b4", "#fff4d5"];
+                if (!reducedMotion.matches) {
+                    for (let i = 0; i < 32; i++) {
+                        const x = (i * 71 + elapsed * (i % 2 ? 18 : -18) + width) % width;
+                        const y = (i * 31 + elapsed * (38 + i % 9)) % height;
+                        block(colors[i % colors.length], x, y, 4, 4);
+                    }
+                }
+                block("#251a38", 92, 8, 200, 25);
+                ctx.fillStyle = "#ffd075";
+                ctx.textAlign = "center";
+                ctx.font = "bold 14px monospace";
+                ctx.fillText("NEW HIGH SCORE!", width / 2, 25);
+            }
+        }
+
+        function frame(time) {
+            const seconds = previousTime === undefined ? 0 : Math.min((time - previousTime) / 1000, 0.03);
+            previousTime = time;
+            if (state === "playing") {
+                update(seconds);
+            }
+            draw();
+            requestAnimationFrame(frame);
+        }
+
+        canvas.addEventListener("pointerdown", event => {
+            if (event.isPrimary && event.button === 0) hop();
+        });
+        hopButton.addEventListener("click", hop);
+        window.addEventListener("keydown", event => {
+            if (event.code !== "Space" && event.code !== "ArrowUp") return;
+            event.preventDefault();
+            if (!event.repeat) hop();
+        });
+        requestAnimationFrame(frame);
+    </script>
+</body>
+</html>
